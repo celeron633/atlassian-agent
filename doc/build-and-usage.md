@@ -337,9 +337,15 @@ WantedBy=multi-user.target
 
 - **日志没有 "agent working"**:`JAVA_OPTS` 未生效(Windows 确认 start-jira.bat /
   Linux 确认 start-jira.sh source 了你编辑的 setenv 文件),或 jar 路径错误。
+  注意 agent 的输出走 `System.out`,Linux standalone 下会进**安装目录**的
+  `logs/catalina.out`,不在 `JIRA_HOME/log/atlassian-jira.log` 里。
 - **启动报 IllegalClassFormatException**:`ATLASSIAN_DIR` 环境变量和
   `atlassian-agent.properties` 都没设置,或路径不对(目录不存在时
   `listFiles()` 返回 null 也会失败)。
-- **激活提示 forged license**:理论上已被覆盖(见兼容性分析第 3 节);若出现,
-  检查是否用了旧版本 agent jar。
+- **激活成功但页面显示 "not legitimate" 横幅(forged license)**:说明 hook 1 生效
+  而 hook 2 没生效。最常见原因是运行中 JVM 的 `ATLASSIAN_DIR` 指向错误目录
+  (如升级 Jira 后仍指向旧版本安装)。用 `cat /proc/<pid>/environ` 确认 JVM 实际
+  看到的环境(环境变量只被从该 shell 启动的进程继承),改成当前版本的
+  `WEB-INF/lib` 路径后重启。完整案例分析见
+  `Jira-11.3.15-compat-findings.md` §9。
 - 各产品 FAQ 见 `doc/` 下 `JIRA_FAQ.md`、`Confluence_FAQ.md` 等。

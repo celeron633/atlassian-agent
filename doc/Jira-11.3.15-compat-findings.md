@@ -158,8 +158,8 @@ this.licenseManager = new DefaultLicenseManager(this.licenseDecoder, defaultAtla
 - [x] **端到端实测通过**(见"结论"):两个 hook、默认/严格两种解码器实例全部正常。
       另经 javap 确认 `KeyManager.generatePublicKey` 使用
       `X509EncodedKeySpec([B)V`,该类在 JDK 25 中继承 `EncodedKeySpec`,hook 路径成立。
-- [ ] 待办:实际启动 Jira 并用 keygen 激活(配置 setenv.bat → start-jira.bat →
-      检查日志中的 agent 标记 → 页面激活),确认无 "forged license" 告警。
+- [x] 待办:实际启动 Jira 并用 keygen 激活 —— 已完成(2026-12-10,Debian 主机)。
+      激活成功但页面出现 "forged license" 横幅,原因已定位并解决,见 §9。
 - [ ] `JiraLicenseManagerImpl` / `MultiLicenseStore` / `LicenseStringFactory` 尚未逐一
       反编译确认,但解码入口已确认收敛到 `Version2LicenseDecoder`,且实测已通过。
 
@@ -173,3 +173,96 @@ jar cfm atlassian-agent-jar-with-dependencies.jar manifest.txt .
 ```
 
 产物已复制到 `D:\code\atlassian-agent\target\atlassian-agent-jar-with-dependencies.jar`。
+
+## 9. 实战排查:激活成功但页面显示 "not legitimate" 横幅(2026-12-10)
+
+### 9.1 症状
+
+在 Debian 主机(用户 `jira`)上以 `-javaagent` 挂载 agent 启动 Jira 11.3.15 后:
+
+- 激活流程**能通过**(许可证被接受并保存);
+- 但页面顶部出现横幅:**"The product license you're using is not legitimate.
+  Contact your license issuer"**。
+
+### 9.2 横幅的触发链路(反编译确认)
+
+```
+LicenseForgedCondition.shouldDisplay = !LegitimacyLicenseCheck.isPass()
+  └─ LegitimacyLicenseCheckImpl:遍历 licenseManager.getLicenses() 的每一条许可证
+      └─ CachingForgedLicenseDetectorImpl.isLicenseForged:
+          只 catch LicenseVerificationException → 命中即 forged=true
+          └─ 用的是严格解码器 new Version2LicenseDecoder(true, true)
+              (FullJiraConfiguration$JiraCoreConfiguration 第 5142 行装配)
+              └─ verifyLicenseHash=true → doDecode 调 verifyLicenseHash(Properties)
+                  → keygen 许可证没有 hash 字段 → 抛 LicenseVerificationException
+```
+
+关键事实(均在 atlassian-extras-3.4.6.jar / WEB-INF/classes 反编译中确认):
+
+- `LicenseVerificationException` 的**唯一抛出点**在 `verifyLicenseHash` 内部;
+- 激活路径(`LicenseDecoder.parseNewLicense`)用的是**无参构造**
+  `new Version2LicenseDecoder()`(第 2678 行装配),`verifyLicenseHash=false`,
+  只做签名校验 —— 签名校验被 hook 1(公钥替换)绕过,所以**激活能过**;
+- 存储的许可证字符串是**原样保存**的(`DefaultLicenseDetails` 直接存原始字符串,
+  `LicenseStringFactoryImpl`/`LicensePair` 的重新封装是遗留代码,且 `packLicense`
+  产出的也是同一种 X02+base31 格式),不存在"存储时被改写"的干扰;
+- 全部 lib jar 中只有 `atlassian-extras-3.4.6.jar` 引用 `Version2LicenseDecoder`。
+
+因此「激活成功 + 横幅」这个组合精确等价于:**hook 1 生效、hook 2 未生效**。
+hook 1(`EncodedKeySpec` 公钥替换)不依赖 ATLASSIAN_DIR;hook 2 需要 ATLASSIAN_DIR
+定位 `Version2LicenseDecoder`,解析失败时抛 `IllegalClassFormatException`,该类以
+未修改的字节码加载。
+
+### 9.3 排查过程
+
+1. 从症状反推:激活过 = hook 1 在工作;横幅 = 严格解码器抛了
+   `LicenseVerificationException` = `verifyLicenseHash` 没被清空 = hook 2 没生效。
+2. 排除其他假设:确认存储字符串为原样(无重封装)、异常抛出点唯一、lib 中类引用唯一。
+3. Windows 本机检查:无 `atlassian-agent.properties`、`setenv.bat` 未改动。
+4. 关键一步 —— 在 Debian 上直接看**运行中 JVM 进程**的环境变量:
+   ```bash
+   cat /proc/$(pgrep -f Bootstrap)/environ | tr '\0' '\n' | grep ATLASSIAN_DIR
+   ```
+   结果:
+   ```
+   ATLASSIAN_DIR=/home/jira/atlassian-jira-software-8.20.30-standalone/atlassian-jira/WEB-INF/lib
+   ```
+   **指向的是旧的 8.20.30 安装目录**,而实际运行的是 11.3.15。
+
+### 9.4 根因
+
+环境变量设置过期:升级 Jira 到 11.3.15 后,`ATLASSIAN_DIR` 仍指向旧的
+`8.20.30` 的 `WEB-INF/lib`。hook 2 据此解析类时拿到的是旧版 extras 的类
+(解析失败或把 11.3.15 的类替换成旧字节码),11.3.15 的严格解码器未被正确 patch。
+
+附带教训:**环境变量只被从该 shell 启动的进程继承**。在交互 shell 里 `export`
+后用 `env` 看到的是 shell 自己的环境;Jira 若由 systemd/服务/其他会话启动,
+必须查 `/proc/<pid>/environ` 才能确认 JVM 实际看到的环境。
+
+### 9.5 解决
+
+- 把 `ATLASSIAN_DIR` 改为 11.3.15 的路径并重启 Jira(横幅检测
+  `CachingForgedLicenseDetectorImpl` 有缓存,必须重启进程):
+  ```
+  ATLASSIAN_DIR=/home/jira/atlassian-jira-software-11.3.15-standalone/atlassian-jira/WEB-INF/lib
+  ```
+  同时更新当初设置该变量的地方(`.bashrc`/`.profile`/setenv 脚本)。
+- 验证:应出现 `========= agent working =========`、
+  `the ATLASSIAN_DIR is:...`(路径应为 11.3.15)、
+  `atlassian-agent: skip verify the license.`、`skip license hash check`;横幅消失。
+- **注意日志位置**:agent 的这些输出全是 `System.out.println`,不走 log4j。
+  Linux standalone 下 JVM 的 stdout 重定向到**安装目录**下的
+  `logs/catalina.out`(本例:`/home/jira/atlassian-jira-software-11.3.15-standalone/logs/catalina.out`),
+  而**不在** `JIRA_HOME/log/atlassian-jira.log` 里——在后者 grep 会一无所获。
+  2026-12-10 实测:修正环境变量并重启后,catalina.out 中依次出现
+  `agent working` → `the ATLASSIAN_DIR is:...11.3.15...` →
+  `skip verify the license.` ×3 → `skip license hash check` ×1,两个 hook 均生效。
+
+### 9.6 备选修复(已实现并测试通过,按需采用)
+
+曾实现过一版 hook 2 修复:`transform()` 优先用传入的 ClassLoader 定位类
+(`cp.appendClassPath(new LoaderClassPath(loader))`),彻底不依赖 ATLASSIAN_DIR,
+原方式降级为兜底;e2e 测试同步改为子 JVM 不设 ATLASSIAN_DIR 做回归。
+16 个测试全部通过。**最终按用户要求回退未采用**(仓库代码保持原样),
+根因是配置错误而非代码缺陷 —— 但此方案对"升级 Jira 后忘了改 ATLASSIAN_DIR"
+这类问题免疫,后续如再遇到可直接重新实现。
