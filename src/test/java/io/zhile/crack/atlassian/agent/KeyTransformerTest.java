@@ -8,6 +8,8 @@ import org.junit.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
@@ -20,7 +22,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * 两个 hook 的字节码改写:
  * hook 1 - java.security.spec.EncodedKeySpec 公钥替换;
- * hook 2 - Version2LicenseDecoder 校验绕过(需要 ATLASSIAN_DIR 指向真实 lib 目录,否则跳过)。
+ * hook 2 - Version2LicenseDecoder 校验绕过(ATLASSIAN_DIR 仅用于定位测试用 lib 目录,
+ * 未设置时跳过;改写本身通过 ClassLoader 验证,不依赖 ATLASSIAN_DIR)。
  */
 public class KeyTransformerTest {
 
@@ -57,8 +60,19 @@ public class KeyTransformerTest {
 
         byte[] original = readExtrasClassBytes(new File(libDir),
                 "com/atlassian/extras/decoder/v2/Version2LicenseDecoder.class");
-        byte[] out = transformer.transform(null, "com/atlassian/extras/decoder/v2/Version2LicenseDecoder",
-                null, null, original);
+
+        // 用只含 lib 目录 jar 的独立 ClassLoader 验证 hook 2 不再依赖 ATLASSIAN_DIR
+        File[] libJars = new File(libDir).listFiles((d, name) -> name.endsWith(".jar"));
+        assertNotNull(libJars);
+        URL[] urls = new URL[libJars.length];
+        for (int i = 0; i < libJars.length; i++) {
+            urls[i] = libJars[i].toURI().toURL();
+        }
+        byte[] out;
+        try (URLClassLoader loader = new URLClassLoader(urls, null)) {
+            out = transformer.transform(loader, "com/atlassian/extras/decoder/v2/Version2LicenseDecoder",
+                    null, null, original);
+        }
 
         assertNotNull(out);
         assertNotSame(original, out);

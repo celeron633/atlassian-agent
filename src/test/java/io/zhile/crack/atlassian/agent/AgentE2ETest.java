@@ -15,8 +15,10 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * 端到端:以 -javaagent 启动子 JVM,验证公钥替换 + 许可证解码全流程。
+ * 子 JVM 故意不设 ATLASSIAN_DIR,验证 hook 2 通过 ClassLoader 定位类。
  * 前提:测试类由 agent fat jar 加载(或 -Datlassian.agent.jar=<jar> 指定),
- * 且 ATLASSIAN_DIR(环境变量或配置文件)指向真实 WEB-INF/lib;否则跳过。
+ * 且 ATLASSIAN_DIR(环境变量或配置文件)指向真实 WEB-INF/lib(用于构造子 JVM
+ * classpath);否则跳过。
  */
 public class AgentE2ETest {
 
@@ -37,7 +39,11 @@ public class AgentE2ETest {
                 "-cp", classpath,
                 E2EDecodeHarness.class.getName()));
 
-        Process process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        // 子 JVM 不设 ATLASSIAN_DIR:hook 2 必须通过 ClassLoader 定位类,
+        // 回归 Jira 11 未配置 ATLASSIAN_DIR 时出现伪造许可证横幅的场景
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.environment().remove("ATLASSIAN_DIR");
+        Process process = pb.redirectErrorStream(true).start();
         String output = readAll(process.getInputStream());
         int exitCode = process.waitFor();
 

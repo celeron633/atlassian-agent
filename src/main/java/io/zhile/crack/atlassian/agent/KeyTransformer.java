@@ -33,7 +33,7 @@ public class KeyTransformer implements ClassFileTransformer {
         if (className.equals(CN_KEY_SPEC)) {
             return handleKeySpec();
         } else if (className.equals(LICENSE_DECODER_PATH)) {
-            return handleLicenseDecoder();
+            return handleLicenseDecoder(loader);
         }
 
         return classfileBuffer;
@@ -78,27 +78,42 @@ public class KeyTransformer implements ClassFileTransformer {
      * @return 修改过的类的字节码
      * @throws IllegalClassFormatException 当某些地方出问题了就会抛出这个异常
      */
-    private byte[] handleLicenseDecoder() throws IllegalClassFormatException {
+    private byte[] handleLicenseDecoder(ClassLoader loader) throws IllegalClassFormatException {
         try {
-            // 我不知道怎么从 com.atlassian.bitbucket.internal.launcher.BitbucketServerLauncher 读取这个路径，所以我直接 HARD CODE
-            // Forgive me pls...
-
-            String atlassianDir = resolveAtlassianDir();
-            if (atlassianDir == null) {
-                throw new IllegalClassFormatException("ATLASSIAN_DIR not set: export the ATLASSIAN_DIR environment variable, or put " +
-                        "ATLASSIAN_DIR=<path to WEB-INF/lib> into atlassian-agent.properties next to the agent jar");
-            }
-            System.out.println("the ATLASSIAN_DIR is：" + atlassianDir);
-            File libs = new File(atlassianDir);
             ClassPool cp = ClassPool.getDefault();
 
-            Arrays.stream(Objects.requireNonNull(libs.listFiles())).map(File::getAbsolutePath).forEach((it) -> {
+            // 首选:直接用加载该类的 ClassLoader 定位,不依赖 ATLASSIAN_DIR
+            CtClass target = null;
+            if (loader != null) {
                 try {
-                    cp.insertClassPath(it);
+                    cp.appendClassPath(new LoaderClassPath(loader));
+                    target = cp.getCtClass(LICENSE_DECODER_CLASS);
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    target = null;
                 }
-            });
+            }
+
+            if (target == null) {
+                // 回退:通过 ATLASSIAN_DIR 指向的 lib 目录解析类
+                String atlassianDir = resolveAtlassianDir();
+                if (atlassianDir == null) {
+                    throw new IllegalClassFormatException("Version2LicenseDecoder not found via classloader, and " +
+                            "ATLASSIAN_DIR not set: export the ATLASSIAN_DIR environment variable, or put " +
+                            "ATLASSIAN_DIR=<path to WEB-INF/lib> into atlassian-agent.properties next to the agent jar");
+                }
+                System.out.println("the ATLASSIAN_DIR is：" + atlassianDir);
+                File libs = new File(atlassianDir);
+
+                Arrays.stream(Objects.requireNonNull(libs.listFiles())).map(File::getAbsolutePath).forEach((it) -> {
+                    try {
+                        cp.insertClassPath(it);
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
+                });
+
+                target = cp.getCtClass(LICENSE_DECODER_CLASS);
+            }
 
             cp.importPackage("com.atlassian.extras.common.LicenseException");
             cp.importPackage("com.atlassian.extras.common.org.springframework.util.DefaultPropertiesPersister");
@@ -127,7 +142,6 @@ public class KeyTransformer implements ClassFileTransformer {
             cp.importPackage("java.util.zip.InflaterInputStream");
             cp.importPackage("org.apache.commons.codec.binary.Base64");
 
-            CtClass target = cp.getCtClass(LICENSE_DECODER_CLASS);
             CtMethod verifyLicenseHash = target.getDeclaredMethod("verifyLicenseHash");
             verifyLicenseHash.setBody("{System.out.println(\"atlassian-agent: skip license hash check\");}");
             CtMethod checkAndGetLicenseText = target.getDeclaredMethod("checkAndGetLicenseText");
