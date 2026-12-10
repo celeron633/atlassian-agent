@@ -1,0 +1,269 @@
+# atlassian-agent 编译与使用说明
+
+> 更新日期:2026-12-10
+> 适用版本:Jira Software 11.3.15 及同代 Atlassian 产品(兼容性分析见
+> [Jira-11.3.15-compat-findings.md](Jira-11.3.15-compat-findings.md))
+
+## 1. 编译方法
+
+### 方式一:Maven(标准方式)
+
+```bash
+cd atlassian-agent
+mvn clean package
+# 产物:target/atlassian-agent-jar-with-dependencies.jar
+```
+
+### 方式二:手动编译(本机无 Maven 时,已实测可用)
+
+依赖清单(与 pom.xml 一致,从 Maven Central 下载):
+
+| 依赖 | 版本 | 下载地址 |
+|---|---|---|
+| javassist | 3.21.0-GA | https://repo1.maven.org/maven2/org/javassist/javassist/3.21.0-GA/javassist-3.21.0-GA.jar |
+| commons-cli | 1.4 | https://repo1.maven.org/maven2/commons-cli/commons-cli/1.4/commons-cli-1.4.jar |
+| jaxb-api | 2.3.1 | https://repo1.maven.org/maven2/javax/xml/bind/jaxb-api/2.3.1/jaxb-api-2.3.1.jar |
+| javax.activation | 1.2.0 | https://repo1.maven.org/maven2/com/sun/activation/javax.activation/1.2.0/javax.activation-1.2.0.jar |
+
+Git Bash 下的完整构建脚本(2026-12-10 实测通过,注意 Windows 版 javac 需要
+Windows 风格路径,Git Bash 里用 `cygpath -w` 转换):
+
+```bash
+BUILD=/tmp/aa-build
+mkdir -p $BUILD/{libs,classes,fat}
+cd $BUILD/libs
+
+# 1. 下载依赖
+for u in \
+  org/javassist/javassist/3.21.0-GA/javassist-3.21.0-GA.jar \
+  commons-cli/commons-cli/1.4/commons-cli-1.4.jar \
+  javax/xml/bind/jaxb-api/2.3.1/jaxb-api-2.3.1.jar \
+  com/sun/activation/javax.activation/1.2.0/javax.activation-1.2.0.jar; do
+  curl -sO "https://repo1.maven.org/maven2/$u"
+done
+
+# 2. 编译(source/target 8,JDK 25 会有过时警告,可忽略)
+find /d/code/atlassian-agent/src/main/java -name "*.java" \
+  | cygpath -w | tr -d '\r' > $BUILD/sources-win.txt
+LIBS=$(cygpath -w $BUILD/libs)
+javac --release 8 -encoding UTF-8 \
+  -cp "$LIBS\\javassist-3.21.0-GA.jar;$LIBS\\commons-cli-1.4.jar;$LIBS\\jaxb-api-2.3.1.jar;$LIBS\\javax.activation-1.2.0.jar" \
+  -d "$(cygpath -w $BUILD/classes)" @$BUILD/sources-win.txt
+
+# 3. 打 fat jar(解压依赖 + 合并 classes + manifest)
+cd $BUILD/fat
+for j in $BUILD/libs/*.jar; do unzip -oq "$j"; done
+cp -r $BUILD/classes/* .
+printf 'Manifest-Version: 1.0\nPremain-Class: io.zhile.crack.atlassian.agent.Agent\nMain-Class: io.zhile.crack.atlassian.Usage\nCan-Redefine-Classes: true\n\n' > manifest.txt
+jar cfm $BUILD/atlassian-agent-jar-with-dependencies.jar manifest.txt .
+```
+
+产物已放在 `D:\code\atlassian-agent\target\atlassian-agent-jar-with-dependencies.jar`。
+
+> Javassist 3.21.0-GA 在 JDK 25(major 69)上实测可正常解析改写
+> `java.security.spec.EncodedKeySpec`,无需升级版本。
+
+Linux 原生环境下构建更简单(无需 cygpath,classpath 用 `:` 分隔):
+
+```bash
+BUILD=/opt/atlassian-agent-build
+mkdir -p $BUILD/{libs,classes,fat} && cd $BUILD/libs
+
+for u in \
+  org/javassist/javassist/3.21.0-GA/javassist-3.21.0-GA.jar \
+  commons-cli/commons-cli/1.4/commons-cli-1.4.jar \
+  javax/xml/bind/jaxb-api/2.3.1/jaxb-api-2.3.1.jar \
+  com/sun/activation/javax.activation/1.2.0/javax.activation-1.2.0.jar; do
+  curl -sO "https://repo1.maven.org/maven2/$u"
+done
+
+find /opt/atlassian-agent/src/main/java -name "*.java" > $BUILD/sources.txt
+javac --release 8 -encoding UTF-8 \
+  -cp "$BUILD/libs/javassist-3.21.0-GA.jar:$BUILD/libs/commons-cli-1.4.jar:$BUILD/libs/jaxb-api-2.3.1.jar:$BUILD/libs/javax.activation-1.2.0.jar" \
+  -d $BUILD/classes @$BUILD/sources.txt
+
+cd $BUILD/fat
+for j in $BUILD/libs/*.jar; do unzip -oq "$j"; done
+cp -r $BUILD/classes/* .
+printf 'Manifest-Version: 1.0\nPremain-Class: io.zhile.crack.atlassian.agent.Agent\nMain-Class: io.zhile.crack.atlassian.Usage\nCan-Redefine-Classes: true\n\n' > manifest.txt
+jar cfm /opt/atlassian-agent/atlassian-agent-jar-with-dependencies.jar manifest.txt .
+```
+
+> 注:Linux 上 `--release 8` 在 JDK 21+ 同样只有过时警告;也可以直接去掉该
+> 参数用默认版本(agent 只要求与运行 Jira 的 JVM 同版本或更低)。
+
+## 2. 程序参数(KeyGen)
+
+同一个 jar 既作 `-javaagent` 挂载,也作独立程序生成激活码。参数:
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `-p` / `--product` | 是 | 产品名,见下表 |
+| `-s` / `--serverid` | 是 | Jira 的 Server ID(见下文获取方法) |
+| `-m` / `--mail` | 是 | 邮箱(任意有效格式即可) |
+| `-o` / `--organisation` | 是 | 组织名(任意) |
+| `-n` / `--name` | 否 | 联系人姓名,默认取邮箱 |
+| `-d` / `--datacenter` | 否 | 生成 Data Center 许可(默认 false) |
+| `-h` / `--help` | 否 | 打印帮助 |
+
+`-p` 支持的取值:
+
+| 值 | 产品 |
+|---|---|
+| `jira` | JIRA Software(通用 jira) |
+| `jc` | JIRA Core |
+| `jsd` | JIRA Service Desk |
+| `conf` | Confluence |
+| `questions` | Confluence Questions 插件 |
+| `tc` | Team Calendars 插件 |
+| `bamboo` | Bamboo |
+| `bitbucket` | Bitbucket |
+| `fisheye` / `crucible` | FishEye / Crucible |
+| `crowd` | Crowd |
+| `portfolio` / `training` / `capture` | 对应 Jira 插件 |
+| `*` | 第三方插件,格式如 `com.foo.bar` |
+
+## 3. 基本使用步骤(Jira 11.3.15 standalone 为例)
+
+### 3.1 获取 Server ID
+
+以管理员登录 Jira 后,进入 设置(齿轮图标)→ System → **Licensing** 区块
+(Jira 11 的 `system-admin-sections.xml` 中确认存在该区块),许可证详情页会显示
+本机 Server ID,格式类似 `AAAA-BBBB-CCCC-DDDD`(README 中也有提示)。
+
+### 3.2 配置 agent(Windows)
+
+编辑 `atlassian-jira-software-11.3.15-standalone\bin\setenv.bat`,加入:
+
+```bat
+set JAVA_OPTS=-javaagent:D:\code\atlassian-agent\target\atlassian-agent-jar-with-dependencies.jar %JAVA_OPTS%
+set ATLASSIAN_DIR=D:\atlassian-jira-software-11.3.15-standalone\atlassian-jira\WEB-INF\lib
+```
+
+**`ATLASSIAN_DIR` 必须设置且指向 `WEB-INF\lib`**,否则类加载时 NPE 导致失败
+(README 只给了 confluence/bitbucket 的路径示例,Jira 同理)。
+
+Linux/macOS 的配置见 [第 4 节](#4-linux-部署)。
+
+### 3.3 启动并确认 agent 生效
+
+```bat
+bin\start-jira.bat
+```
+
+在控制台/日志中应看到:
+
+```
+============================== agent working ==============================
+atlassian-agent: skip verify the license.
+atlassian-agent: skip license hash check        (严格解码器路径,可能出现)
+```
+
+### 3.4 生成激活码
+
+```bat
+java -jar D:\code\atlassian-agent\target\atlassian-agent-jar-with-dependencies.jar -p jira -s <ServerID> -m admin@example.com -o test
+```
+
+输出中 `Your license code` 之后的那一大段字符串即激活码(不要复制提示行)。
+
+### 3.5 激活
+
+Jira 管理后台 → System → Licensing(或首次启动的许可证页面)粘贴激活码。
+Data Center 许可加 `-d` 参数。
+
+## 4. Linux 部署
+
+以 Jira Software 11.3.15 standalone 的 `.tar.gz` 发行版为例。
+
+### 4.1 前置条件
+
+- **JDK 21 或更高**(Jira 11 的类是 major 65/Java 21 字节码,JDK 17 及以下
+  无法运行;可用 `bin/check-java.sh` 自检)。设置 `JAVA_HOME` 指向该 JDK。
+- 建议用专用非 root 用户运行(如 `jira`)。
+
+### 4.2 安装目录结构
+
+```bash
+sudo mkdir -p /opt/atlassian
+sudo tar -zxf atlassian-jira-software-11.3.15-standalone.tar.gz -C /opt/atlassian
+# 安装目录:/opt/atlassian/atlassian-jira-software-11.3.15-standalone
+# Jira Home (数据目录):默认 ~/atlassian-jira-home,可在 bin/setenv.sh 里
+# 设置 JIRA_HOME 覆盖;日志在其 logs/ 下
+sudo chown -R jira:jira /opt/atlassian/atlassian-jira-software-11.3.15-standalone
+```
+
+### 4.3 部署 agent jar 并配置 setenv.sh
+
+把 `atlassian-agent-jar-with-dependencies.jar` 放到固定位置(如
+`/opt/atlassian-agent/`),然后编辑安装目录下的 `bin/setenv.sh`,加入:
+
+```bash
+export JAVA_OPTS="-javaagent:/opt/atlassian-agent/atlassian-agent-jar-with-dependencies.jar $JAVA_OPTS"
+export ATLASSIAN_DIR=/opt/atlassian/atlassian-jira-software-11.3.15-standalone/atlassian-jira/WEB-INF/lib
+```
+
+要点:
+
+- `ATLASSIAN_DIR` 必须指向**安装目录**下的 `atlassian-jira/WEB-INF/lib`
+  (agent 从这里取 extras jar 做类解析),不是 Jira Home;
+- `setenv.sh` 由 `start-jira.sh` 自动 source,放其他位置无效;
+- `-javaagent` 放在 `$JAVA_OPTS` 前面即可,Jira 自己的参数会追加在后。
+
+### 4.4 启动与验证
+
+```bash
+cd /opt/atlassian/atlassian-jira-software-11.3.15-standalone/bin
+./start-jira.sh            # 前台启动,Ctrl+C 停止
+# 后台:/opt/atlassian/.../bin/start-jira.sh &  或 nohup
+```
+
+默认 HTTP 端口 **8080**(已核实 `conf/server.xml`:Connector 8080、AJP 8009),
+首次访问 `http://<主机>:8080` 走安装向导。验证 agent 生效:
+
+```bash
+grep "agent working" ~/atlassian-jira-home/logs/atlassian-jira.log
+# 应看到 "===== agent working =====" 及激活时的 "skip verify the license"
+```
+
+### 4.5 生成激活码并激活
+
+```bash
+java -jar /opt/atlassian-agent/atlassian-agent-jar-with-dependencies.jar \
+  -p jira -s <ServerID> -m admin@example.com -o myorg
+```
+
+Server ID 在 Web 界面 设置 → System → Licensing 中查看;激活码粘贴到该页面。
+
+### 4.6 可选:systemd 托管
+
+```ini
+# /etc/systemd/system/jira.service
+[Unit]
+Description=Jira Software
+After=network.target
+
+[Service]
+Type=forking
+User=jira
+Environment=JAVA_HOME=/opt/jdk-21
+WorkingDirectory=/opt/atlassian/atlassian-jira-software-11.3.15-standalone/bin
+ExecStart=/opt/atlassian/atlassian-jira-software-11.3.15-standalone/bin/start-jira.sh
+ExecStop=/opt/atlassian/atlassian-jira-software-11.3.15-standalone/bin/stop-jira.sh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+> systemd 环境下 `JAVA_OPTS`/`ATLASSIAN_DIR` 仍写在 `bin/setenv.sh` 里即可,
+> 无需在 unit 文件中重复定义。
+
+## 5. 常见问题
+
+- **日志没有 "agent working"**:`JAVA_OPTS` 未生效(Windows 确认 start-jira.bat /
+  Linux 确认 start-jira.sh source 了你编辑的 setenv 文件),或 jar 路径错误。
+- **启动报 NPE / IllegalClassFormatException**:`ATLASSIAN_DIR` 未设置或路径不对。
+- **激活提示 forged license**:理论上已被覆盖(见兼容性分析第 3 节);若出现,
+  检查是否用了旧版本 agent jar。
+- 各产品 FAQ 见 `doc/` 下 `JIRA_FAQ.md`、`Confluence_FAQ.md` 等。
