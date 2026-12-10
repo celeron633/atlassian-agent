@@ -4,8 +4,12 @@ import javassist.*;
 import java.io.File;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.IllegalClassFormatException;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.ProtectionDomain;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -79,8 +83,11 @@ public class KeyTransformer implements ClassFileTransformer {
             // 我不知道怎么从 com.atlassian.bitbucket.internal.launcher.BitbucketServerLauncher 读取这个路径，所以我直接 HARD CODE
             // Forgive me pls...
 
-            Map<String, String> osEnv = System.getenv();
-            String atlassianDir = osEnv.get("ATLASSIAN_DIR");
+            String atlassianDir = resolveAtlassianDir();
+            if (atlassianDir == null) {
+                throw new IllegalClassFormatException("ATLASSIAN_DIR not set: export the ATLASSIAN_DIR environment variable, or put " +
+                        "ATLASSIAN_DIR=<path to WEB-INF/lib> into atlassian-agent.properties next to the agent jar");
+            }
             System.out.println("the ATLASSIAN_DIR is：" + atlassianDir);
             File libs = new File(atlassianDir);
             ClassPool cp = ClassPool.getDefault();
@@ -142,6 +149,49 @@ public class KeyTransformer implements ClassFileTransformer {
             e.printStackTrace();
             throw new IllegalClassFormatException(e.getMessage());
         }
+    }
+
+    /**
+     * 解析 ATLASSIAN_DIR:环境变量优先;未设置时回退到 agent jar 同目录下的
+     * atlassian-agent.properties(键 ATLASSIAN_DIR)。
+     */
+    private String resolveAtlassianDir() {
+        String fromEnv = System.getenv("ATLASSIAN_DIR");
+        if (fromEnv != null && !fromEnv.trim().isEmpty()) {
+            return fromEnv.trim();
+        }
+
+        try {
+            URL location = KeyTransformer.class.getProtectionDomain().getCodeSource().getLocation();
+            if (location == null) {
+                return null;
+            }
+            File jarPath = new File(location.toURI());
+            File jarDir = jarPath.isDirectory() ? jarPath : jarPath.getParentFile();
+            // 手工解析 key=value,不走 Properties.load —— 后者会把 Windows 路径里的 '\' 当转义符
+            File conf = new File(jarDir, "atlassian-agent.properties");
+            if (conf.isFile()) {
+                List<String> lines = Files.readAllLines(conf.toPath(), StandardCharsets.UTF_8);
+                for (String line : lines) {
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) {
+                        continue;
+                    }
+                    int eq = trimmed.indexOf('=');
+                    if (eq > 0 && "ATLASSIAN_DIR".equals(trimmed.substring(0, eq).trim())) {
+                        String fromFile = trimmed.substring(eq + 1).trim();
+                        if (!fromFile.isEmpty()) {
+                            System.out.println("atlassian-agent: ATLASSIAN_DIR from " + conf + " = " + fromFile
+                                    + " (set the ATLASSIAN_DIR environment variable to override)");
+                            return fromFile;
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        return null;
     }
 
 }

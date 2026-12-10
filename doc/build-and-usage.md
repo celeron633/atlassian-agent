@@ -140,8 +140,26 @@ set JAVA_OPTS=-javaagent:D:\code\atlassian-agent\target\atlassian-agent-jar-with
 set ATLASSIAN_DIR=D:\atlassian-jira-software-11.3.15-standalone\atlassian-jira\WEB-INF\lib
 ```
 
-**`ATLASSIAN_DIR` 必须设置且指向 `WEB-INF\lib`**,否则类加载时 NPE 导致失败
-(README 只给了 confluence/bitbucket 的路径示例,Jira 同理)。
+**`ATLASSIAN_DIR` 必须设置且指向 `WEB-INF\lib`**(README 只给了
+confluence/bitbucket 的路径示例,Jira 同理)。
+
+### 3.2.1 用配置文件代替环境变量(可选)
+
+不想改 setenv 的话,可以在 **agent jar 同目录**放一个
+`atlassian-agent.properties`:
+
+```properties
+# D:\code\atlassian-agent\target\atlassian-agent.properties
+ATLASSIAN_DIR=D:\atlassian-jira-software-11.3.15-standalone\atlassian-jira\WEB-INF\lib
+```
+
+- 单行 `key=value`,支持 `#` / `!` 注释;**Windows 路径的反斜杠原样书写**,
+  不需要转义(配置文件是手工解析的,不走 `Properties.load` 的转义规则);
+- **优先级:环境变量 `ATLASSIAN_DIR` > 配置文件**。环境变量存在且非空时
+  直接使用,配置文件被忽略;
+- 生效时日志会打印来源:`atlassian-agent: ATLASSIAN_DIR from <文件路径> = <值>`;
+- 两者都没设置时,报清晰的 `IllegalClassFormatException: ATLASSIAN_DIR not set: ...`
+  (不再是旧版的 NPE)。
 
 Linux/macOS 的配置见 [第 4 节](#4-linux-部署)。
 
@@ -210,6 +228,9 @@ export ATLASSIAN_DIR=/opt/atlassian/atlassian-jira-software-11.3.15-standalone/a
 - `setenv.sh` 由 `start-jira.sh` 自动 source,放其他位置无效;
 - `-javaagent` 放在 `$JAVA_OPTS` 前面即可,Jira 自己的参数会追加在后。
 
+也可以不设环境变量,改为在 jar 同目录放 `atlassian-agent.properties`
+(见 [3.2.1](#321-用配置文件代替环境变量可选)),环境变量优先于文件。
+
 ### 4.4 启动与验证
 
 ```bash
@@ -263,7 +284,9 @@ WantedBy=multi-user.target
 
 - **日志没有 "agent working"**:`JAVA_OPTS` 未生效(Windows 确认 start-jira.bat /
   Linux 确认 start-jira.sh source 了你编辑的 setenv 文件),或 jar 路径错误。
-- **启动报 NPE / IllegalClassFormatException**:`ATLASSIAN_DIR` 未设置或路径不对。
+- **启动报 IllegalClassFormatException**:`ATLASSIAN_DIR` 环境变量和
+  `atlassian-agent.properties` 都没设置,或路径不对(目录不存在时
+  `listFiles()` 返回 null 也会失败)。
 - **激活提示 forged license**:理论上已被覆盖(见兼容性分析第 3 节);若出现,
   检查是否用了旧版本 agent jar。
 - 各产品 FAQ 见 `doc/` 下 `JIRA_FAQ.md`、`Confluence_FAQ.md` 等。

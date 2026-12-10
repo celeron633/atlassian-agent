@@ -121,9 +121,13 @@ this.licenseManager = new DefaultLicenseManager(this.licenseDecoder, defaultAtla
 
 1. `ATLASSIAN_DIR` 必须指向:
    `D:\atlassian-jira-software-11.3.15-standalone\atlassian-jira\WEB-INF\lib`
-   README 只写了 confluence/bitbucket 的路径;Jira 若不设置该环境变量,
-   `handleLicenseDecoder` 里 `Objects.requireNonNull(libs.listFiles())` 会 NPE →
-   抛 `IllegalClassFormatException` → 类加载失败。
+   README 只写了 confluence/bitbucket 的路径。
+   **2026-12-10 起支持配置文件**:`KeyTransformer.resolveAtlassianDir()` 先读
+   环境变量 `ATLASSIAN_DIR`(优先),未设置时回退读 agent jar 同目录的
+   `atlassian-agent.properties`(手工解析 `key=value`,反斜杠原样,不走
+   `Properties.load` 转义)。两者都没设时抛带提示的 `IllegalClassFormatException`
+   (旧行为是 `Objects.requireNonNull(libs.listFiles())` NPE)。三种场景均已实测:
+   仅文件、环境变量覆盖文件、两者皆无。
 2. Windows 下在 `bin\setenv.bat` 中设置(本机已构建好的 jar 在
    `D:\code\atlassian-agent\target\atlassian-agent-jar-with-dependencies.jar`):
    ```
