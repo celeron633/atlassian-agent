@@ -92,6 +92,59 @@ jar cfm /opt/atlassian-agent/atlassian-agent-jar-with-dependencies.jar manifest.
 > 注:Linux 上 `--release 8` 在 JDK 21+ 同样只有过时警告;也可以直接去掉该
 > 参数用默认版本(agent 只要求与运行 Jira 的 JVM 同版本或更低)。
 
+### 运行单元测试
+
+测试位于 `src/test/java`,覆盖关键流程:
+
+| 测试类 | 覆盖内容 | 外部依赖 |
+|---|---|---|
+| `AtlassianDirResolutionTest` | ATLASSIAN_DIR 解析:环境变量优先、配置文件回退、注释/反斜杠处理 | 无(临时目录) |
+| `AgentPremainTest` | premain 注册 KeyTransformer | 无 |
+| `KeyTransformerTest` | hook 1(EncodedKeySpec 公钥替换字节码)+ hook 2(解码器校验绕过字节码) | hook 2 需 `ATLASSIAN_DIR` 指向真实 lib,否则跳过 |
+| `EncoderTest` | 许可证编码格式:base31 长度后缀、payload 往返(inflate 后与许可证文本一致) | 无 |
+| `AgentE2ETest` | 端到端:子 JVM 挂 `-javaagent` 启动,验证公钥替换 + 默认/严格解码器都能解码生成的许可证 | 需 `ATLASSIAN_DIR` 指向真实 lib;agent jar 从测试类加载来源定位(或 `-Datlassian.agent.jar=<jar>`) |
+
+标准方式(Maven,junit 4.13.2 已在 pom 中声明):
+
+```bash
+mvn test
+# 需要跑 hook 2 / e2e 时先设环境变量:
+ATLASSIAN_DIR='D:\...\atlassian-jira\WEB-INF\lib' mvn test   # Windows
+ATLASSIAN_DIR=/opt/.../WEB-INF/lib mvn test                  # Linux
+```
+
+未设 `ATLASSIAN_DIR` 时相关测试通过 JUnit `Assume` 自动跳过,不会失败。
+
+手动编译环境下(无 Maven),另下 junit-4.13.2.jar 和 hamcrest-core-1.3.jar 后:
+
+```bash
+BUILD=/tmp/aa-build   # 沿用上面的构建目录
+mkdir -p $BUILD/testlibs && cd $BUILD/testlibs
+curl -sO https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar
+curl -sO https://repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
+
+cd /tmp/aa-build
+find /d/code/atlassian-agent/src/test/java -name "*.java" \
+  | cygpath -w | tr -d '\r' > testsources-win.txt
+mkdir -p testclasses
+javac --release 8 -encoding UTF-8 \
+  -cp "$BUILD\\atlassian-agent-jar-with-dependencies.jar;$BUILD\\testlibs\\junit-4.13.2.jar" \
+  -d "$(cygpath -w $BUILD/testclasses)" @$BUILD/testsources-win.txt
+
+ATLASSIAN_DIR='D:\...\atlassian-jira\WEB-INF\lib' java \
+  -cp "$BUILD\\atlassian-agent-jar-with-dependencies.jar;$BUILD\\testclasses;$BUILD\\testlibs\\junit-4.13.2.jar;$BUILD\\testlibs\\hamcrest-core-1.3.jar" \
+  org.junit.runner.JUnitCore \
+  io.zhile.crack.atlassian.agent.AtlassianDirResolutionTest \
+  io.zhile.crack.atlassian.agent.AgentPremainTest \
+  io.zhile.crack.atlassian.agent.KeyTransformerTest \
+  io.zhile.crack.atlassian.keygen.EncoderTest \
+  io.zhile.crack.atlassian.agent.AgentE2ETest
+```
+
+> e2e 测试要求测试类由 **fat jar** 加载(这样 `KeyTransformer` 的 code source
+> 是 jar 文件),上面手动命令把 fat jar 放在 classpath 首位即满足;2026-12-10
+> 在 JDK 25 + Jira 11.3.15 实测 16 个测试全部通过。
+
 ## 2. 程序参数(KeyGen)
 
 同一个 jar 既作 `-javaagent` 挂载,也作独立程序生成激活码。参数:

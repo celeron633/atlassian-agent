@@ -151,40 +151,57 @@ public class KeyTransformer implements ClassFileTransformer {
         }
     }
 
+    static final String CONFIG_FILE_NAME = "atlassian-agent.properties";
+
     /**
      * 解析 ATLASSIAN_DIR:环境变量优先;未设置时回退到 agent jar 同目录下的
      * atlassian-agent.properties(键 ATLASSIAN_DIR)。
      */
     private String resolveAtlassianDir() {
-        String fromEnv = System.getenv("ATLASSIAN_DIR");
+        try {
+            return resolveAtlassianDir(System.getenv("ATLASSIAN_DIR"), jarDirectory());
+        } catch (Exception e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    static File jarDirectory() throws Exception {
+        URL location = KeyTransformer.class.getProtectionDomain().getCodeSource().getLocation();
+        if (location == null) {
+            return null;
+        }
+        File jarPath = new File(location.toURI());
+        return jarPath.isDirectory() ? jarPath : jarPath.getParentFile();
+    }
+
+    static String resolveAtlassianDir(String fromEnv, File jarDir) {
         if (fromEnv != null && !fromEnv.trim().isEmpty()) {
             return fromEnv.trim();
         }
+        if (jarDir == null) {
+            return null;
+        }
 
+        // 手工解析 key=value,不走 Properties.load —— 后者会把 Windows 路径里的 '\' 当转义符
+        File conf = new File(jarDir, CONFIG_FILE_NAME);
+        if (!conf.isFile()) {
+            return null;
+        }
         try {
-            URL location = KeyTransformer.class.getProtectionDomain().getCodeSource().getLocation();
-            if (location == null) {
-                return null;
-            }
-            File jarPath = new File(location.toURI());
-            File jarDir = jarPath.isDirectory() ? jarPath : jarPath.getParentFile();
-            // 手工解析 key=value,不走 Properties.load —— 后者会把 Windows 路径里的 '\' 当转义符
-            File conf = new File(jarDir, "atlassian-agent.properties");
-            if (conf.isFile()) {
-                List<String> lines = Files.readAllLines(conf.toPath(), StandardCharsets.UTF_8);
-                for (String line : lines) {
-                    String trimmed = line.trim();
-                    if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) {
-                        continue;
-                    }
-                    int eq = trimmed.indexOf('=');
-                    if (eq > 0 && "ATLASSIAN_DIR".equals(trimmed.substring(0, eq).trim())) {
-                        String fromFile = trimmed.substring(eq + 1).trim();
-                        if (!fromFile.isEmpty()) {
-                            System.out.println("atlassian-agent: ATLASSIAN_DIR from " + conf + " = " + fromFile
-                                    + " (set the ATLASSIAN_DIR environment variable to override)");
-                            return fromFile;
-                        }
+            List<String> lines = Files.readAllLines(conf.toPath(), StandardCharsets.UTF_8);
+            for (String line : lines) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) {
+                    continue;
+                }
+                int eq = trimmed.indexOf('=');
+                if (eq > 0 && "ATLASSIAN_DIR".equals(trimmed.substring(0, eq).trim())) {
+                    String fromFile = trimmed.substring(eq + 1).trim();
+                    if (!fromFile.isEmpty()) {
+                        System.out.println("atlassian-agent: ATLASSIAN_DIR from " + conf + " = " + fromFile
+                                + " (set the ATLASSIAN_DIR environment variable to override)");
+                        return fromFile;
                     }
                 }
             }
