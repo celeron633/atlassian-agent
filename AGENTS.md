@@ -36,16 +36,21 @@ doc/                           # 中文文档:构建、使用、Jira 11 兼容�
 2. **hook 2 — 校验绕过**:改写 `com.atlassian.extras.decoder.v2.Version2LicenseDecoder`,
    `checkAndGetLicenseText(String)` 跳过 KeyManager.verify、`verifyLicenseHash(Properties)`
    清空,并打印 "skip verify the license" / "skip license hash check"。
+   目标类优先通过 `transform()` 传入的 ClassLoader 定位
+   (`cp.appendClassPath(new LoaderClassPath(loader))`),**不依赖 ATLASSIAN_DIR**;
+   仅当 ClassLoader 路径解析失败时才回退到 ATLASSIAN_DIR 指向的 lib 目录。
 
 Jira 11 不需要额外适配(PR #6 的 KeyManager.reset() 方案针对旧版快照;现有 hook 已
 实测覆盖 Jira 11,见 `doc/Jira-11.3.15-compat-findings.md`)。
 
-## ATLASSIAN_DIR 解析规则
+## ATLASSIAN_DIR 解析规则(可选兜底)
 
-优先级:**环境变量 > agent jar 同目录的 `atlassian-agent.properties` 配置文件 > 报错**
-(`IllegalClassFormatException`,信息明确)。配置文件手工解析 key=value(不走
-`Properties.load`——它会把 Windows 路径的 `\` 当转义符),支持 `#`/`!` 注释。
-核心逻辑在 `KeyTransformer.resolveAtlassianDir(String, File)`(包级静态方法,可直接单测)。
+2026-12-10 起 ATLASSIAN_DIR **不再是必需的**:hook 2 首选经 ClassLoader 定位类,
+只有兜底路径生效时才用到。兜底路径的解析优先级:**环境变量 > agent jar 同目录的
+`atlassian-agent.properties` 配置文件 > 报错**(`IllegalClassFormatException`,
+信息明确)。配置文件手工解析 key=value(不走 `Properties.load`——它会把 Windows
+路径的 `\` 当转义符),支持 `#`/`!` 注释。核心逻辑在
+`KeyTransformer.resolveAtlassianDir(String, File)`(包级静态方法,可直接单测)。
 
 ## 构建
 
@@ -64,8 +69,9 @@ JUnit 4.13.2(pom 已声明 test scope)。运行方式(Maven 或手动 JUnitCore)
 
 - 5 个测试类共 16 个用例,覆盖:ATLASSIAN_DIR 解析、premain 注册、两个 hook 的
   字节码改写、许可证编码格式往返、子 JVM `-javaagent` 端到端解码。
-- hook 2 / e2e 测试依赖真实 Jira 的 lib 目录:设 `ATLASSIAN_DIR` 后运行,
-  未设时通过 `Assume` 自动跳过,不算失败。
+- hook 2 / e2e 测试仍用 `ATLASSIAN_DIR` 定位真实 lib 目录(仅测试用):设了才
+  运行,未设时通过 `Assume` 自动跳过(16 个用例跑 14 个、跳过 2 个,不算失败)。
+  e2e 的子 JVM 故意不设 ATLASSIAN_DIR,回归 hook 2 走 ClassLoader 路径。
 - e2e 测试要求测试类由 fat jar 加载(靠 code source 定位 agent jar),或用
   `-Datlassian.agent.jar=<jar>` 指定。
 

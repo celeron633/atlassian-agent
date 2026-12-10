@@ -100,17 +100,22 @@ jar cfm /opt/atlassian-agent/atlassian-agent-jar-with-dependencies.jar manifest.
 |---|---|---|
 | `AtlassianDirResolutionTest` | ATLASSIAN_DIR 解析:环境变量优先、配置文件回退、注释/反斜杠处理 | 无(临时目录) |
 | `AgentPremainTest` | premain 注册 KeyTransformer | 无 |
-| `KeyTransformerTest` | hook 1(EncodedKeySpec 公钥替换字节码)+ hook 2(解码器校验绕过字节码) | hook 2 需 `ATLASSIAN_DIR` 指向真实 lib,否则跳过 |
+| `KeyTransformerTest` | hook 1(EncodedKeySpec 公钥替换字节码)+ hook 2(解码器校验绕过字节码;改写经 ClassLoader 验证,不依赖 ATLASSIAN_DIR) | hook 2 用 `ATLASSIAN_DIR` 定位测试用 lib 目录,否则跳过 |
 | `EncoderTest` | 许可证编码格式:base31 长度后缀、payload 往返(inflate 后与许可证文本一致) | 无 |
-| `AgentE2ETest` | 端到端:子 JVM 挂 `-javaagent` 启动,验证公钥替换 + 默认/严格解码器都能解码生成的许可证 | 需 `ATLASSIAN_DIR` 指向真实 lib;agent jar 从测试类加载来源定位(或 `-Datlassian.agent.jar=<jar>`) |
+| `AgentE2ETest` | 端到端:子 JVM 挂 `-javaagent` 启动(**故意不设 ATLASSIAN_DIR**,回归 hook 2 走 ClassLoader 路径),验证公钥替换 + 默认/严格解码器都能解码生成的许可证 | 需 `ATLASSIAN_DIR` 指向真实 lib(仅用于构造子 JVM classpath);agent jar 从测试类加载来源定位(或 `-Datlassian.agent.jar=<jar>`) |
 
 标准方式(Maven,junit 4.13.2 已在 pom 中声明):
 
 ```bash
-mvn test
-# 需要跑 hook 2 / e2e 时先设环境变量:
-ATLASSIAN_DIR='D:\...\atlassian-jira\WEB-INF\lib' mvn test   # Windows
-ATLASSIAN_DIR=/opt/.../WEB-INF/lib mvn test                  # Linux
+mvn test  # 直接跑;14 个测试执行,2 个(hook 2 / e2e)因未设 ATLASSIAN_DIR 被跳过
+```
+
+2026-12-10 起 hook 2 本身不再依赖 `ATLASSIAN_DIR`(优先经 ClassLoader 定位类),
+但测试仍用它定位真实的 extras lib 目录;想跑全 16 个测试:
+
+```bash
+ATLASSIAN_DIR='D:\...\atlassian-jira\WEB-INF\lib' mvn test -Datlassian.agent.jar=$PWD/target/atlassian-agent-jar-with-dependencies.jar   # Windows
+ATLASSIAN_DIR=/opt/.../WEB-INF/lib mvn test -Datlassian.agent.jar=$PWD/target/atlassian-agent-jar-with-dependencies.jar                    # Linux
 ```
 
 未设 `ATLASSIAN_DIR` 时相关测试通过 JUnit `Assume` 自动跳过,不会失败。
@@ -190,15 +195,18 @@ ATLASSIAN_DIR='D:\...\atlassian-jira\WEB-INF\lib' java \
 
 ```bat
 set JAVA_OPTS=-javaagent:D:\code\atlassian-agent\target\atlassian-agent-jar-with-dependencies.jar %JAVA_OPTS%
-set ATLASSIAN_DIR=D:\atlassian-jira-software-11.3.15-standalone\atlassian-jira\WEB-INF\lib
 ```
 
-**`ATLASSIAN_DIR` 必须设置且指向 `WEB-INF\lib`**(README 只给了
-confluence/bitbucket 的路径示例,Jira 同理)。
+**2026-12-10 起 `ATLASSIAN_DIR` 不再是必需的**:hook 2 优先用 JVM 传给
+`transform()` 的 ClassLoader 定位 `Version2LicenseDecoder`,与安装目录无关。
+仅当 ClassLoader 路径解析失败时才回退到 `ATLASSIAN_DIR`(环境变量或
+配置文件,见下),此时它必须指向 `WEB-INF\lib`。旧版 agent jar 则**必须**设置
+(README 只给了 confluence/bitbucket 的路径示例,Jira 同理)。
 
-### 3.2.1 用配置文件代替环境变量(可选)
+### 3.2.1 用配置文件代替环境变量(可选,仅兜底路径需要)
 
-不想改 setenv 的话,可以在 **agent jar 同目录**放一个
+新版 agent 正常情况不需要 ATLASSIAN_DIR。只有兜底路径生效时(ClassLoader
+定位失败)才需要配置;不想改 setenv 的话,可以在 **agent jar 同目录**放一个
 `atlassian-agent.properties`:
 
 ```properties
@@ -271,18 +279,22 @@ sudo chown -R jira:jira /opt/atlassian/atlassian-jira-software-11.3.15-standalon
 
 ```bash
 export JAVA_OPTS="-javaagent:/opt/atlassian-agent/atlassian-agent-jar-with-dependencies.jar $JAVA_OPTS"
-export ATLASSIAN_DIR=/opt/atlassian/atlassian-jira-software-11.3.15-standalone/atlassian-jira/WEB-INF/lib
 ```
 
 要点:
 
-- `ATLASSIAN_DIR` 必须指向**安装目录**下的 `atlassian-jira/WEB-INF/lib`
-  (agent 从这里取 extras jar 做类解析),不是 Jira Home;
+- 2026-12-10 起新版 agent **不需要** `ATLASSIAN_DIR`:hook 2 优先经 JVM 传入的
+  ClassLoader 定位类,环境变量只是兜底(见 [3.2](#32-配置-agentwindows));
+- 旧版 agent jar 则必须设 `ATLASSIAN_DIR`,且必须指向**安装目录**下的
+  `atlassian-jira/WEB-INF/lib`(agent 从这里取 extras jar 做类解析),不是 Jira Home。
+  注意:环境变量只被从该 shell 启动的进程继承,改完要确认运行中 JVM 实际环境
+  (`cat /proc/<pid>/environ`),见 [Jira-11.3.15-compat-findings.md §9](./Jira-11.3.15-compat-findings.md);
 - `setenv.sh` 由 `start-jira.sh` 自动 source,放其他位置无效;
 - `-javaagent` 放在 `$JAVA_OPTS` 前面即可,Jira 自己的参数会追加在后。
 
-也可以不设环境变量,改为在 jar 同目录放 `atlassian-agent.properties`
-(见 [3.2.1](#321-用配置文件代替环境变量可选)),环境变量优先于文件。
+如果用的是旧版 agent,也可以不设环境变量,改为在 jar 同目录放
+`atlassian-agent.properties`(见 [3.2.1](#321-用配置文件代替环境变量仅兜底路径需要)),
+环境变量优先于文件。
 
 ### 4.4 启动与验证
 
@@ -339,13 +351,15 @@ WantedBy=multi-user.target
   Linux 确认 start-jira.sh source 了你编辑的 setenv 文件),或 jar 路径错误。
   注意 agent 的输出走 `System.out`,Linux standalone 下会进**安装目录**的
   `logs/catalina.out`,不在 `JIRA_HOME/log/atlassian-jira.log` 里。
-- **启动报 IllegalClassFormatException**:`ATLASSIAN_DIR` 环境变量和
-  `atlassian-agent.properties` 都没设置,或路径不对(目录不存在时
-  `listFiles()` 返回 null 也会失败)。
+- **启动报 IllegalClassFormatException**:新版 agent 仅在 ClassLoader 定位失败
+  **且** `ATLASSIAN_DIR` 环境变量和 `atlassian-agent.properties` 都没设置时才报
+  此错(带明确提示);或兜底路径生效时路径不对(目录不存在时 `listFiles()`
+  返回 null 也会失败)。
 - **激活成功但页面显示 "not legitimate" 横幅(forged license)**:说明 hook 1 生效
-  而 hook 2 没生效。最常见原因是运行中 JVM 的 `ATLASSIAN_DIR` 指向错误目录
-  (如升级 Jira 后仍指向旧版本安装)。用 `cat /proc/<pid>/environ` 确认 JVM 实际
-  看到的环境(环境变量只被从该 shell 启动的进程继承),改成当前版本的
+  而 hook 2 没生效。新版 agent(2026-12-10 起)走 ClassLoader 路径,基本不会再
+  出现;若用的是旧版 jar,最常见原因是运行中 JVM 的 `ATLASSIAN_DIR` 指向错误
+  目录(如升级 Jira 后仍指向旧版本安装)。用 `cat /proc/<pid>/environ` 确认 JVM
+  实际看到的环境(环境变量只被从该 shell 启动的进程继承),改成当前版本的
   `WEB-INF/lib` 路径后重启。完整案例分析见
   `Jira-11.3.15-compat-findings.md` §9。
 - 各产品 FAQ 见 `doc/` 下 `JIRA_FAQ.md`、`Confluence_FAQ.md` 等。

@@ -119,15 +119,16 @@ this.licenseManager = new DefaultLicenseManager(this.licenseDecoder, defaultAtla
 
 ## 6. 使用注意(Jira 场景)
 
-1. `ATLASSIAN_DIR` 必须指向:
+1. `ATLASSIAN_DIR`(**2026-12-10 起可选**,见 §9.6):旧版 agent 必须指向
    `D:\atlassian-jira-software-11.3.15-standalone\atlassian-jira\WEB-INF\lib`
-   README 只写了 confluence/bitbucket 的路径。
+   (README 只写了 confluence/bitbucket 的路径)。
    **2026-12-10 起支持配置文件**:`KeyTransformer.resolveAtlassianDir()` 先读
    环境变量 `ATLASSIAN_DIR`(优先),未设置时回退读 agent jar 同目录的
    `atlassian-agent.properties`(手工解析 `key=value`,反斜杠原样,不走
    `Properties.load` 转义)。两者都没设时抛带提示的 `IllegalClassFormatException`
    (旧行为是 `Objects.requireNonNull(libs.listFiles())` NPE)。三种场景均已实测:
-   仅文件、环境变量覆盖文件、两者皆无。
+   仅文件、环境变量覆盖文件、两者皆无。同日 hook 2 改为优先经 ClassLoader
+   定位类,ATLASSIAN_DIR 降级为兜底(§9.6)。
 2. Windows 下在 `bin\setenv.bat` 中设置(本机已构建好的 jar 在
    `D:\code\atlassian-agent\target\atlassian-agent-jar-with-dependencies.jar`):
    ```
@@ -258,11 +259,17 @@ hook 1(`EncodedKeySpec` 公钥替换)不依赖 ATLASSIAN_DIR;hook 2 需要 ATLAS
   `agent working` → `the ATLASSIAN_DIR is:...11.3.15...` →
   `skip verify the license.` ×3 → `skip license hash check` ×1,两个 hook 均生效。
 
-### 9.6 备选修复(已实现并测试通过,按需采用)
+### 9.6 根治方案:hook 2 不再依赖 ATLASSIAN_DIR(已采用,2026-12-10)
 
-曾实现过一版 hook 2 修复:`transform()` 优先用传入的 ClassLoader 定位类
-(`cp.appendClassPath(new LoaderClassPath(loader))`),彻底不依赖 ATLASSIAN_DIR,
-原方式降级为兜底;e2e 测试同步改为子 JVM 不设 ATLASSIAN_DIR 做回归。
-16 个测试全部通过。**最终按用户要求回退未采用**(仓库代码保持原样),
-根因是配置错误而非代码缺陷 —— 但此方案对"升级 Jira 后忘了改 ATLASSIAN_DIR"
-这类问题免疫,后续如再遇到可直接重新实现。
+§9.4 的根因是配置错误而非代码缺陷,但"升级 Jira 后忘了改 ATLASSIAN_DIR"这类
+问题可以根治。同日按要求重新应用了 loader 方案:
+
+- `transform()` 优先用传入的 ClassLoader 定位类
+  (`cp.appendClassPath(new LoaderClassPath(loader))`),彻底不依赖 ATLASSIAN_DIR;
+  原 ATLASSIAN_DIR 方式降级为兜底(仅 ClassLoader 路径解析失败时使用,
+  此时日志才打印 `the ATLASSIAN_DIR is:...`);
+- e2e 测试同步改为子 JVM **故意不设 ATLASSIAN_DIR**,回归无环境变量场景;
+- 测试:16 个用例全部通过(Windows 手动构建 16/16;WSL `mvn test` 16 跑通,
+  未设 ATLASSIAN_DIR 时按预期跳过 2 个 Assume 用例)。
+
+部署新版 jar 后,`ATLASSIAN_DIR` 环境变量可以整体移除。
