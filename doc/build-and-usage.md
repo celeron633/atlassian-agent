@@ -31,9 +31,10 @@ mvn clean package
 | javax.activation | 1.2.0 | https://repo1.maven.org/maven2/com/sun/activation/javax.activation/1.2.0/javax.activation-1.2.0.jar |
 
 Git Bash 下的完整构建脚本(2026-12-10 实测通过,注意 Windows 版 javac 需要
-Windows 风格路径,Git Bash 里用 `cygpath -w` 转换):
+Windows 风格路径,Git Bash 里用 `cygpath -w` 转换;`REPO` 换成本地仓库路径):
 
 ```bash
+REPO=/d/code/atlassian-agent   # 本地仓库路径,按需修改
 BUILD=/tmp/aa-build
 mkdir -p $BUILD/{libs,classes,fat}
 cd $BUILD/libs
@@ -48,7 +49,7 @@ for u in \
 done
 
 # 2. 编译(source/target 8,JDK 25 会有过时警告,可忽略)
-find /d/code/atlassian-agent/src/main/java -name "*.java" \
+find $REPO/src/main/java -name "*.java" \
   | cygpath -w | tr -d '\r' > $BUILD/sources-win.txt
 LIBS=$(cygpath -w $BUILD/libs)
 javac --release 8 -encoding UTF-8 \
@@ -60,7 +61,7 @@ cd $BUILD/fat
 for j in $BUILD/libs/*.jar; do unzip -oq "$j"; done
 cp -r $BUILD/classes/* .
 # 版本号 = 最新 commit 短哈希,写入 manifest(不在 git 仓库内时用 dev)
-VER=$(git -C /d/code/atlassian-agent rev-parse --short HEAD 2>/dev/null || echo dev)
+VER=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo dev)
 printf 'Manifest-Version: 1.0\nPremain-Class: io.zhile.crack.atlassian.agent.Agent\nMain-Class: io.zhile.crack.atlassian.Usage\nCan-Redefine-Classes: true\nImplementation-Version: %s\n\n' "$VER" > manifest.txt
 jar cfm $BUILD/atlassian-agent-jar-with-dependencies.jar manifest.txt .
 ```
@@ -73,6 +74,7 @@ jar cfm $BUILD/atlassian-agent-jar-with-dependencies.jar manifest.txt .
 Linux 原生环境下构建更简单(无需 cygpath,classpath 用 `:` 分隔):
 
 ```bash
+REPO=/opt/atlassian-agent   # 本地仓库路径,按需修改
 BUILD=/opt/atlassian-agent-build
 mkdir -p $BUILD/{libs,classes,fat} && cd $BUILD/libs
 
@@ -84,7 +86,7 @@ for u in \
   curl -sO "https://repo1.maven.org/maven2/$u"
 done
 
-find /opt/atlassian-agent/src/main/java -name "*.java" > $BUILD/sources.txt
+find $REPO/src/main/java -name "*.java" > $BUILD/sources.txt
 javac --release 8 -encoding UTF-8 \
   -cp "$BUILD/libs/javassist-3.21.0-GA.jar:$BUILD/libs/commons-cli-1.4.jar:$BUILD/libs/jaxb-api-2.3.1.jar:$BUILD/libs/javax.activation-1.2.0.jar" \
   -d $BUILD/classes @$BUILD/sources.txt
@@ -92,9 +94,9 @@ javac --release 8 -encoding UTF-8 \
 cd $BUILD/fat
 for j in $BUILD/libs/*.jar; do unzip -oq "$j"; done
 cp -r $BUILD/classes/* .
-VER=$(git -C /opt/atlassian-agent rev-parse --short HEAD 2>/dev/null || echo dev)
+VER=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo dev)
 printf 'Manifest-Version: 1.0\nPremain-Class: io.zhile.crack.atlassian.agent.Agent\nMain-Class: io.zhile.crack.atlassian.Usage\nCan-Redefine-Classes: true\nImplementation-Version: %s\n\n' "$VER" > manifest.txt
-jar cfm /opt/atlassian-agent/atlassian-agent-jar-with-dependencies.jar manifest.txt .
+jar cfm "$REPO/atlassian-agent-jar-with-dependencies.jar" manifest.txt .
 ```
 
 > 注:Linux 上 `--release 8` 在 JDK 21+ 同样只有过时警告;也可以直接去掉该
