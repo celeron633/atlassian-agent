@@ -5,6 +5,8 @@ import io.zhile.crack.atlassian.license.LicenseProperty;
 import io.zhile.crack.atlassian.license.products.*;
 import org.apache.commons.cli.*;
 
+import java.io.File;
+import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -65,11 +67,20 @@ public class Usage {
         OPTIONS.addOption("d", "datacenter", false, "Data center license[default: false]");
         OPTIONS.addOption("h", "help", false, "Print help message");
 
+        // -h/--help 优先于必填参数检查:直接打印帮助并以 0 退出
+        for (String arg : args) {
+            if ("-h".equals(arg) || "--help".equals(arg)) {
+                printUsage();
+                return;
+            }
+        }
+
         CommandLine command;
         try {
             command = new DefaultParser().parse(OPTIONS, args);
         } catch (ParseException e) {
             printUsage();
+            System.exit(1);
             return;
         }
 
@@ -77,7 +88,7 @@ public class Usage {
     }
 
     private static void printUsage() {
-        String selfPath = Usage.class.getProtectionDomain().getCodeSource().getLocation().getPath();
+        String selfPath = selfPath();
 
         System.out.print("KeyGen ");
         HelpFormatter formatter = new HelpFormatter();
@@ -88,8 +99,17 @@ public class Usage {
         System.out.println("# Example(execute this command or append it to setenv.sh/setenv.bat file): \n");
         System.out.println("  export JAVA_OPTS=\"-javaagent:" + selfPath + " ${JAVA_OPTS}\"");
         System.out.println("\n# Then start your confluence/jira server.\n");
+    }
 
-        System.exit(1);
+    /** 自身路径:URI 转本地路径,避免 Windows 下 %20 转义与前导斜杠问题。 */
+    private static String selfPath() {
+        try {
+            URL location = Usage.class.getProtectionDomain().getCodeSource().getLocation();
+            return new File(location.toURI()).getAbsolutePath();
+        } catch (Exception e) {
+            // 异常 code source 兜底:沿用原始 URL 路径
+            return Usage.class.getProtectionDomain().getCodeSource().getLocation().getPath();
+        }
     }
 
     private static void runCommand(CommandLine commandLine) {
@@ -164,6 +184,8 @@ public class Usage {
             System.out.println();
         } catch (Exception e) {
             e.printStackTrace();
+            System.out.flush();
+            System.exit(1);
         }
 
         System.out.flush();
