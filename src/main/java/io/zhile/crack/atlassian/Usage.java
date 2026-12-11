@@ -166,11 +166,6 @@ public class Usage {
     }
 
     private static void runCommand(CommandLine commandLine) {
-        if (commandLine.hasOption("h")) {
-            printUsage();
-            return;
-        }
-
         String product = commandLine.getOptionValue("p");
         String serverID = commandLine.getOptionValue("s");
         String contactEMail = commandLine.getOptionValue("m");
