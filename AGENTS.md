@@ -67,13 +67,16 @@ Jira 11 不需要额外适配(PR #6 的 KeyManager.reset() 方案针对旧版快
 JUnit 4.13.2(pom 已声明 test scope)。运行方式(Maven 或手动 JUnitCore)、各测试
 类覆盖范围见 `doc/build-and-usage.md` §1「运行单元测试」。
 
-- 5 个测试类共 16 个用例,覆盖:ATLASSIAN_DIR 解析、premain 注册、两个 hook 的
-  字节码改写、许可证编码格式往返、子 JVM `-javaagent` 端到端解码。
-- hook 2 / e2e 测试仍用 `ATLASSIAN_DIR` 定位真实 lib 目录(仅测试用):设了才
-  运行,未设时通过 `Assume` 自动跳过(16 个用例跑 14 个、跳过 2 个,不算失败)。
+- 6 个测试类共 25 个用例,覆盖:ATLASSIAN_DIR 解析、premain 注册、两个 hook 的
+  字节码改写、hook 并发/重复 transform 的确定性回归、异常 message 非 null、
+  Usage CLI 退出码与帮助、许可证编码格式往返、子 JVM `-javaagent` 端到端解码。
+- hook 2(顺序 + 并发)/ e2e 测试仍用 `ATLASSIAN_DIR` 定位真实 lib 目录(仅测试用):
+  设了才运行,未设时通过 `Assume` 自动跳过(25 个用例跑 22 个、跳过 3 个,不算失败;
+  JUnitCore 的 "OK (N tests)" 把跳过的也计入 N)。
   e2e 的子 JVM 故意不设 ATLASSIAN_DIR,回归 hook 2 走 ClassLoader 路径。
 - e2e 测试要求测试类由 fat jar 加载(靠 code source 定位 agent jar),或用
-  `-Datlassian.agent.jar=<jar>` 指定。
+  `-Datlassian.agent.jar=<jar>` 指定;UsageTest 的子 JVM CLI 用例同理
+  (目录型 code source 下经 `Assume` 跳过)。
 
 ## 环境注意事项(Windows + Git Bash)
 

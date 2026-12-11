@@ -100,18 +100,19 @@ jar cfm /opt/atlassian-agent/atlassian-agent-jar-with-dependencies.jar manifest.
 |---|---|---|
 | `AtlassianDirResolutionTest` | ATLASSIAN_DIR 解析:环境变量优先、配置文件回退、注释/反斜杠处理 | 无(临时目录) |
 | `AgentPremainTest` | premain 注册 KeyTransformer | 无 |
-| `KeyTransformerTest` | hook 1(EncodedKeySpec 公钥替换字节码)+ hook 2(解码器校验绕过字节码;改写经 ClassLoader 验证,不依赖 ATLASSIAN_DIR) | hook 2 用 `ATLASSIAN_DIR` 定位测试用 lib 目录,否则跳过 |
+| `KeyTransformerTest` | hook 1(EncodedKeySpec 公钥替换字节码)+ hook 2(解码器校验绕过字节码;改写经 ClassLoader 验证,不依赖 ATLASSIAN_DIR);另含回归用例:重复/并发 transform 结果确定性(独立 ClassPool + detach)、异常 message 非 null、ATLASSIAN_DIR 指向不存在目录时报明确错误(子 JVM) | hook 2 相关用例用 `ATLASSIAN_DIR` 定位测试用 lib 目录,否则跳过;子 JVM 用例需 fat jar(见下) |
 | `EncoderTest` | 许可证编码格式:base31 长度后缀、payload 往返(inflate 后与许可证文本一致) | 无 |
+| `UsageTest` | CLI 回归:`-h`/`--help` 退出码 0(含带参数时优先)、缺必填参数退出码 1、完整生成流程退出码 0、selfPath 无 URL 转义 | 子 JVM 跑 fat jar;需 fat jar(见下),否则跳过 |
 | `AgentE2ETest` | 端到端:子 JVM 挂 `-javaagent` 启动(**故意不设 ATLASSIAN_DIR**,回归 hook 2 走 ClassLoader 路径),验证公钥替换 + 默认/严格解码器都能解码生成的许可证 | 需 `ATLASSIAN_DIR` 指向真实 lib(仅用于构造子 JVM classpath);agent jar 从测试类加载来源定位(或 `-Datlassian.agent.jar=<jar>`) |
 
 标准方式(Maven,junit 4.13.2 已在 pom 中声明):
 
 ```bash
-mvn test  # 直接跑;14 个测试执行,2 个(hook 2 / e2e)因未设 ATLASSIAN_DIR 被跳过
+mvn test  # 直接跑;22 个测试执行,3 个(hook 2 顺序 + hook 2 并发 / e2e)因未设 ATLASSIAN_DIR 被跳过
 ```
 
 2026-12-10 起 hook 2 本身不再依赖 `ATLASSIAN_DIR`(优先经 ClassLoader 定位类),
-但测试仍用它定位真实的 extras lib 目录;想跑全 16 个测试:
+但测试仍用它定位真实的 extras lib 目录;想跑全 25 个测试:
 
 ```bash
 ATLASSIAN_DIR='D:\...\atlassian-jira\WEB-INF\lib' mvn test -Datlassian.agent.jar=$PWD/target/atlassian-agent-jar-with-dependencies.jar   # Windows
@@ -143,12 +144,14 @@ ATLASSIAN_DIR='D:\...\atlassian-jira\WEB-INF\lib' java \
   io.zhile.crack.atlassian.agent.AgentPremainTest \
   io.zhile.crack.atlassian.agent.KeyTransformerTest \
   io.zhile.crack.atlassian.keygen.EncoderTest \
-  io.zhile.crack.atlassian.agent.AgentE2ETest
+  io.zhile.crack.atlassian.agent.AgentE2ETest \
+  io.zhile.crack.atlassian.UsageTest
 ```
 
 > e2e 测试要求测试类由 **fat jar** 加载(这样 `KeyTransformer` 的 code source
-> 是 jar 文件),上面手动命令把 fat jar 放在 classpath 首位即满足;2026-12-10
-> 在 JDK 25 + Jira 11.3.15 实测 16 个测试全部通过。
+> 是 jar 文件),上面手动命令把 fat jar 放在 classpath 首位即满足;UsageTest 的
+> 子 JVM 用例同理(或加 `-Datlassian.agent.jar=<fat jar>`);2026-12-11
+> 在 JDK 25 + Jira 11.3.15 实测 25 个测试全部通过。
 
 ## 2. 程序参数(KeyGen)
 
