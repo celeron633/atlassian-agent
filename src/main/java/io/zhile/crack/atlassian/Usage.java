@@ -5,10 +5,14 @@ import io.zhile.crack.atlassian.license.LicenseProperty;
 import io.zhile.crack.atlassian.license.products.*;
 import org.apache.commons.cli.*;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.InputStreamReader;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * @author pengzhile
@@ -90,6 +94,7 @@ public class Usage {
     private static void printUsage() {
         String selfPath = selfPath();
 
+        System.out.println("atlassian-agent version " + version());
         System.out.print("KeyGen ");
         HelpFormatter formatter = new HelpFormatter();
         formatter.printHelp("java -jar " + selfPath, OPTIONS, true);
@@ -99,6 +104,54 @@ public class Usage {
         System.out.println("# Example(execute this command or append it to setenv.sh/setenv.bat file): \n");
         System.out.println("  export JAVA_OPTS=\"-javaagent:" + selfPath + " ${JAVA_OPTS}\"");
         System.out.println("\n# Then start your confluence/jira server.\n");
+    }
+
+    /**
+     * 版本号:打包时写入 jar manifest 的 Implementation-Version(最新 commit 短哈希);
+     * 未写入(如源码目录直接运行)时回退到 git 读取;都拿不到时返回 "dev"。
+     */
+    static String version() {
+        Package pkg = Usage.class.getPackage();
+        if (pkg != null) {
+            String v = pkg.getImplementationVersion();
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        }
+        String v = gitShortHead();
+        return v != null ? v : "dev";
+    }
+
+    /** 通过 git 读取最新 commit 短哈希(需要 git 在 PATH 中且运行于仓库内);失败返回 null。 */
+    private static String gitShortHead() {
+        try {
+            Process process = new ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+                    .redirectErrorStream(true)
+                    .start();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+            }
+            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                return null;
+            }
+            if (process.exitValue() != 0) {
+                return null;
+            }
+            String hash = sb.toString().trim();
+            int newline = hash.indexOf('\n');
+            if (newline >= 0) {
+                hash = hash.substring(0, newline);
+            }
+            return hash.isEmpty() ? null : hash;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 自身路径:URI 转本地路径,避免 Windows 下 %20 转义与前导斜杠问题。 */
