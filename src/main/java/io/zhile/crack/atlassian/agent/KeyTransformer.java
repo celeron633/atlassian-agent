@@ -11,7 +11,7 @@ import java.security.ProtectionDomain;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+
 
 /**
  * @author pengzhile
@@ -70,7 +70,7 @@ public class KeyTransformer implements ClassFileTransformer {
 
             return cc.toBytecode();
         } catch (Exception e) {
-            throw new IllegalClassFormatException(e.getMessage());
+            throw illegalClassFormat(e);
         } finally {
             if (cc != null) {
                 cc.detach();
@@ -112,7 +112,11 @@ public class KeyTransformer implements ClassFileTransformer {
                 System.out.println("the ATLASSIAN_DIR is：" + atlassianDir);
                 File libs = new File(atlassianDir);
 
-                Arrays.stream(Objects.requireNonNull(libs.listFiles())).map(File::getAbsolutePath).forEach((it) -> {
+                File[] entries = libs.listFiles();
+                if (entries == null) {
+                    throw new IllegalClassFormatException("ATLASSIAN_DIR does not exist or is not a directory: " + atlassianDir);
+                }
+                Arrays.stream(entries).map(File::getAbsolutePath).forEach((it) -> {
                     try {
                         cp.insertClassPath(it);
                     } catch (Exception e) {
@@ -169,12 +173,18 @@ public class KeyTransformer implements ClassFileTransformer {
             return target.toBytecode();
         } catch (Exception e) {
             e.printStackTrace();
-            throw new IllegalClassFormatException(e.getMessage());
+            throw illegalClassFormat(e);
         } finally {
             if (target != null) {
                 target.detach();
             }
         }
+    }
+
+    /** 把异常包装成 IllegalClassFormatException,保证 message 不为 null。 */
+    private static IllegalClassFormatException illegalClassFormat(Exception e) {
+        String message = e.getMessage();
+        return new IllegalClassFormatException(message != null ? message : e.toString());
     }
 
     static final String CONFIG_FILE_NAME = "atlassian-agent.properties";
