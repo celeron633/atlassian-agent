@@ -60,18 +60,20 @@ Jira 11 不需要额外适配(PR #6 的 KeyManager.reset() 方案针对旧版快
   依赖:javassist 3.21.0-GA、commons-cli 1.4、jaxb-api 2.3.1、javax.activation 1.2.0。
   fat jar 产物:`target/atlassian-agent-jar-with-dependencies.jar`。
 - manifest 必须含:`Premain-Class: io.zhile.crack.atlassian.agent.Agent`、
-  `Main-Class: io.zhile.crack.atlassian.Usage`、`Can-Redefine-Classes: true`。
+  `Main-Class: io.zhile.crack.atlassian.Usage`、`Can-Redefine-Classes: true`;
+  建议再带 `Implementation-Version: <最新 commit 短哈希>`(版本号,手动构建脚本
+  与 CI 都会写入;`Usage` 运行时读取并随帮助打印,读不到时回退 git、兜底 `dev`)。
 
 ## 测试
 
 JUnit 4.13.2(pom 已声明 test scope)。运行方式(Maven 或手动 JUnitCore)、各测试
 类覆盖范围见 `doc/build-and-usage.md` §1「运行单元测试」。
 
-- 6 个测试类共 25 个用例,覆盖:ATLASSIAN_DIR 解析、premain 注册、两个 hook 的
+- 6 个测试类共 26 个用例,覆盖:ATLASSIAN_DIR 解析、premain 注册、两个 hook 的
   字节码改写、hook 并发/重复 transform 的确定性回归、异常 message 非 null、
-  Usage CLI 退出码与帮助、许可证编码格式往返、子 JVM `-javaagent` 端到端解码。
+  Usage CLI 退出码/帮助/版本号、许可证编码格式往返、子 JVM `-javaagent` 端到端解码。
 - hook 2(顺序 + 并发)/ e2e 测试仍用 `ATLASSIAN_DIR` 定位真实 lib 目录(仅测试用):
-  设了才运行,未设时通过 `Assume` 自动跳过(25 个用例跑 22 个、跳过 3 个,不算失败;
+  设了才运行,未设时通过 `Assume` 自动跳过(26 个用例跑 23 个、跳过 3 个,不算失败;
   JUnitCore 的 "OK (N tests)" 把跳过的也计入 N)。
   e2e 的子 JVM 故意不设 ATLASSIAN_DIR,回归 hook 2 走 ClassLoader 路径。
 - e2e 测试要求测试类由 fat jar 加载(靠 code source 定位 agent jar),或用
