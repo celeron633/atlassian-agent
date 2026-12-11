@@ -5,6 +5,7 @@ import io.zhile.crack.atlassian.agent.KeyTransformer;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 /** 测试辅助:定位 agent fat jar、启动子 JVM 并读取输出。 */
 public final class TestSupport {
@@ -59,6 +60,6 @@ public final class TestSupport {
             out.write(buff, 0, n);
         }
         in.close();
-        return new String(out.toByteArray());
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 }

@@ -6,6 +6,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.security.spec.EncodedKeySpec;
 import java.security.spec.InvalidKeySpecException;
@@ -33,7 +34,7 @@ public class Encoder {
     }
 
     public static String encode(String licenseText) throws IOException, NoSuchAlgorithmException, InvalidKeyException, SignatureException {
-        byte[] licenseData = zipText(licenseText.getBytes());
+        byte[] licenseData = zipText(licenseText.getBytes(StandardCharsets.UTF_8));
         byte[] text = new byte[licenseData.length + 5];
         text[0] = 13;   // license prefix
         text[1] = 14;
