@@ -15,7 +15,7 @@ jobs:
           java-version: '8'
 
       - name: Build with Maven
-        run: mvn -B clean package
+        run: mvn -B clean package -Dgit.commit=$(git rev-parse --short HEAD)
 
       - name: Upload fat jar
         uses: actions/upload-artifact@v7
