@@ -40,10 +40,13 @@ public class KeyTransformer implements ClassFileTransformer {
     }
 
     private byte[] handleKeySpec() throws IllegalClassFormatException {
+        // 每次 transform 用独立 ClassPool:避免与全局共享的 ClassPool.getDefault()
+        // 并发竞争,也避免改写后的 CtClass 滞留全局缓存;finally 中 detach。
+        ClassPool cp = new ClassPool(true);
+        CtClass cc = null;
         try {
             String b64f;
-            ClassPool cp = ClassPool.getDefault();
-            CtClass cc = cp.get(CN_KEY_SPEC.replace('/', '.'));
+            cc = cp.get(CN_KEY_SPEC.replace('/', '.'));
 
             cp.importPackage("java.util.Arrays");
             try {
@@ -68,6 +71,10 @@ public class KeyTransformer implements ClassFileTransformer {
             return cc.toBytecode();
         } catch (Exception e) {
             throw new IllegalClassFormatException(e.getMessage());
+        } finally {
+            if (cc != null) {
+                cc.detach();
+            }
         }
     }
 
@@ -79,11 +86,12 @@ public class KeyTransformer implements ClassFileTransformer {
      * @throws IllegalClassFormatException 当某些地方出问题了就会抛出这个异常
      */
     private byte[] handleLicenseDecoder(ClassLoader loader) throws IllegalClassFormatException {
+        // 每次 transform 用独立 ClassPool:避免与全局共享的 ClassPool.getDefault()
+        // 并发竞争,也避免改写后的 CtClass 滞留全局缓存;finally 中 detach。
+        ClassPool cp = new ClassPool(true);
+        CtClass target = null;
         try {
-            ClassPool cp = ClassPool.getDefault();
-
             // 首选:直接用加载该类的 ClassLoader 定位,不依赖 ATLASSIAN_DIR
-            CtClass target = null;
             if (loader != null) {
                 try {
                     cp.appendClassPath(new LoaderClassPath(loader));
@@ -162,6 +170,10 @@ public class KeyTransformer implements ClassFileTransformer {
         } catch (Exception e) {
             e.printStackTrace();
             throw new IllegalClassFormatException(e.getMessage());
+        } finally {
+            if (target != null) {
+                target.detach();
+            }
         }
     }
 
