@@ -11,8 +11,9 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- 版本号:打包时写入 jar manifest 的 Implementation-Version。
-             默认空(不写入,运行时 Usage 回退到 git 读取);打包时可覆盖,如:
-             mvn clean package -Dgit.commit=$(git rev-parse --short HEAD) -->
+             默认空(不写入,运行时 Usage 回退到 git 读取);打包时可覆盖,
+             用 -Dgit.commit=<短哈希> 传入(CI 里由 git rev-parse short HEAD 提供)。
+             注意:XML 注释里不能出现连续两个减号。 -->
         <git.commit></git.commit>
     </properties>
 
