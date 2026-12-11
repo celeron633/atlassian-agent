@@ -14,8 +14,13 @@ jobs:
           distribution: temurin
           java-version: '8'
 
+      - name: Resolve version
+        shell: bash
+        id: ver
+        run: echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Build with Maven
-        run: mvn -B clean package -Dgit.commit=$(git rev-parse --short HEAD)
+        run: mvn -B clean package -Dgit.commit=${{ steps.ver.outputs.short }}
 
       - name: Upload fat jar
         uses: actions/upload-artifact@v7
